@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="referrer" content="no-referrer">
   <title>行為洞察 - 瑪利歐金幣系統</title>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&display=swap" rel="stylesheet">
   <style>
@@ -99,7 +100,7 @@
     <div id="lock-screen" class="lock-screen">
       <h1>🔒 行為洞察</h1>
       <p>請輸入管理員密碼</p>
-      <input type="password" id="ins-pwd" placeholder="密碼" onkeydown="if(event.key==='Enter')unlock()">
+      <input type="password" id="ins-pwd" name="password" autocomplete="current-password" placeholder="密碼" onkeydown="if(event.key==='Enter')unlock()">
       <button type="button" onclick="unlock()">解鎖</button>
       <p id="lock-err" class="err hidden"></p>
     </div>
@@ -110,6 +111,7 @@
         <div>
           <a href="admin-tasks.html" class="btn-back">← 管理後台</a>
           <a href="index.html" class="btn-back">🪙 金幣</a>
+          <button type="button" class="btn-back" onclick="logout()">登出</button>
         </div>
       </div>
 
@@ -128,21 +130,9 @@
     </div>
   </div>
 
+  <script src="auth.js?v=20261203"></script>
   <script>
-    function resolveApiBase() {
-      try {
-        const override = localStorage.getItem('api_base_override');
-        if (override && override.trim()) return override.trim().replace(/\/+$/, '');
-      } catch (_) {}
-      const host = (location && location.hostname) || '';
-      if (host === 'localhost' || host === '127.0.0.1') return 'http://127.0.0.1:8001/api';
-      if (host.endsWith('github.io')) return 'https://good-hobbies-api.fly.dev/api';
-      if (location && location.origin && location.origin !== 'null') return `${location.origin}/api`;
-      return 'https://good-hobbies-api.fly.dev/api';
-    }
-    const API_BASE = resolveApiBase();
-    const API_TOKEN = "qsqMoZRQnCaEZVcCpahSbE2I-S1uflOLusaexs3k1u0";
-    const ADMIN_PWD = "2738";
+    const API_BASE = (window.GHAuth && GHAuth.resolveApiBase()) || 'https://good-hobbies-api.fly.dev/api';
     const PROFILE_LABEL = { kyle: '🍄 Kyle', ryder: '🦖 Ryder' };
 
     let WINDOW_DAYS = 30;
@@ -150,10 +140,28 @@
 
     function showFatal(msg){ const el=document.getElementById('fatal'); el.textContent='⚠️ '+msg; el.style.display='block'; }
 
+    function isAuthError(e){ return !!(e && e.code === 'AUTH'); }
+
+    function showLock(message){
+      document.getElementById('main-area').classList.add('hidden');
+      document.getElementById('lock-screen').classList.remove('hidden');
+      const err = document.getElementById('lock-err');
+      if (message && err) { err.textContent = message; err.classList.remove('hidden'); }
+    }
+
     async function apiFetch(url){
-      const res = await fetch(url, { headers: { 'Authorization': `Bearer ${API_TOKEN}` } });
-      if(!res.ok){ throw new Error(`HTTP ${res.status}`); }
-      return res.json();
+      const res = await fetch(url, { headers: { ...(window.GHAuth ? GHAuth.authHeaders() : {}) }, credentials: 'omit' });
+      const payload = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        if (window.GHAuth) GHAuth.clearSession();
+        const detail = typeof payload.detail === 'string' ? payload.detail : '登入已失效，請重新輸入密碼';
+        showLock(detail);
+        const err = new Error(detail);
+        err.code = 'AUTH';
+        throw err;
+      }
+      if(!res.ok){ throw new Error(typeof payload.detail === 'string' ? payload.detail : `HTTP ${res.status}`); }
+      return payload;
     }
 
     function grantAccess(){
@@ -161,16 +169,51 @@
       document.getElementById('main-area').classList.remove('hidden');
       loadData();
     }
-    function unlock(){
-      const pwd = document.getElementById('ins-pwd').value;
+    async function unlock(){
+      const input = document.getElementById('ins-pwd');
       const err = document.getElementById('lock-err');
-      if(pwd !== ADMIN_PWD){ err.textContent='密碼錯誤'; err.classList.remove('hidden'); return; }
       err.classList.add('hidden');
-      sessionStorage.setItem('gh_authed', '1');   // 與管理後台共用：驗一次即可
-      grantAccess();
+      if (!window.GHAuth) {
+        err.textContent = '登入模組載入失敗';
+        err.classList.remove('hidden');
+        return;
+      }
+      try {
+        const data = await GHAuth.requestLogin(input.value);
+        if (data.role !== 'admin') {
+          err.textContent = '需要管理員密碼';
+          err.classList.remove('hidden');
+          return;
+        }
+        GHAuth.writeSession(data);
+        input.value = '';
+        grantAccess();
+      } catch (e) {
+        err.textContent = e.message || '登入失敗';
+        err.classList.remove('hidden');
+      }
     }
-    // 同一 session 已在管理後台驗證過 → 自動解鎖，免再輸入密碼
-    if (sessionStorage.getItem('gh_authed') === '1') grantAccess();
+    async function logout(){
+      if (window.GHAuth) await GHAuth.logout();
+      location.reload();
+    }
+    async function bootAuth(){
+      if (!window.GHAuth) { showLock('登入模組載入失敗'); return; }
+      const session = GHAuth.readSession();
+      if (!session || session.role !== 'admin') return;
+      try {
+        const me = await apiFetch(`${API_BASE}/auth/me`);
+        if (!me || me.role !== 'admin') {
+          GHAuth.clearSession();
+          showLock('請用管理員密碼重新登入');
+          return;
+        }
+        grantAccess();
+      } catch (e) {
+        if (isAuthError(e)) return;
+        showLock('無法連線到伺服器');
+      }
+    }
 
     // 把分類陣列攤平成任務清單（只取 earn / lose，shop 不列入行為分析）
     // 保留分類結構（露營／日常／假日…各自一組），每組只取 earn/lose 任務
@@ -193,11 +236,17 @@
         for (const p of profiles){
           // 每位孩子的分類 = 個人分類 + 共用分類
           catsByProfile[p] = [...extractCategories(tasksCfg[p]), ...commonCats];
-          txByProfile[p] = await apiFetch(`${API_BASE}/transactions/${encodeURIComponent(p)}?limit=5000`).catch(()=>[]);
+          try {
+            txByProfile[p] = await apiFetch(`${API_BASE}/transactions/${encodeURIComponent(p)}?limit=5000`);
+          } catch (e) {
+            if (isAuthError(e)) throw e;
+            txByProfile[p] = [];
+          }
         }
         RAW = { profiles, catsByProfile, txByProfile };
         render();
       }catch(e){
+        if (isAuthError(e)) return;
         showFatal(`載入失敗：${e.message||e}`);
         document.getElementById('report').innerHTML = '';
       }
@@ -385,6 +434,8 @@
       document.querySelectorAll('.win-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.win) === d));
       render();
     }
+
+    bootAuth();
   </script>
 </body>
 </html>

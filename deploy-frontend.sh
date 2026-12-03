@@ -5,6 +5,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/frontend"
 
+# 部署前擋下硬編碼密鑰。grep 沒找到時會回傳 1，所以用 || true，避免 set -e 把「檢查通過」當成失敗。
+echo "▶ 檢查前端沒有硬編碼密鑰…"
+if [[ ! -f "$SRC/auth.js" ]]; then
+  echo "拒絕部署：缺少 frontend/auth.js" >&2
+  exit 1
+fi
+matches=$(grep -lE "API_TOKEN[[:space:]]*=[[:space:]]*['\"][^'\"]+['\"]|ADMIN_PWD[[:space:]]*=[[:space:]]*['\"][^'\"]+['\"]" "$SRC"/*.html "$SRC"/*.js || true)
+if [[ -n "$matches" ]]; then
+  echo "拒絕部署：以下檔案含硬編碼 API_TOKEN 或 ADMIN_PWD。密鑰只能放在 Fly secrets。" >&2
+  printf '%s\n' "$matches" >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
 echo "▶ 複製靜態檔到暫存…"
 cp -R "$SRC/." "$TMP/"

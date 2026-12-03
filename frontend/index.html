@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="referrer" content="no-referrer">
   <title>超級瑪利歐：雙寶金幣收集戰</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Fredoka+One&display=swap');
@@ -78,8 +79,27 @@
     .btn-shop:disabled { background: #ccc; box-shadow: none; cursor: not-allowed; opacity: 0.7; }
     .btn-completed { background: #e0e0e0 !important; color: #888 !important; border-color: #aaa !important; box-shadow: none !important; cursor: not-allowed !important; }
 
-    .sys-controls { text-align: center; margin-top: 30px; }
+    .sys-controls { text-align: center; margin-top: 30px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
     .btn-export { background: #333; color: white; border: none; padding: 15px 30px; font-size: 18px; border-radius: 50px; cursor: pointer; }
+    .lock-screen {
+      background: white; padding: 28px 22px; border-radius: 16px; text-align: center;
+      width: 90%; max-width: 380px; margin: 12vh auto 0;
+      border: 4px solid #000; box-shadow: 6px 6px 0 rgba(0,0,0,0.5);
+    }
+    .lock-screen h1 { font-family: 'Fredoka One', sans-serif; font-size: 26px; margin: 0 0 8px; }
+    .lock-screen p { margin: 0 0 16px; color: #444; line-height: 1.5; }
+    .lock-screen input {
+      width: 100%; box-sizing: border-box; padding: 12px; font-size: 18px; text-align: center;
+      border: 3px solid #ccc; border-radius: 10px; outline: none; margin-bottom: 12px;
+    }
+    .lock-screen input:focus { border-color: var(--mario-blue); }
+    .lock-screen button {
+      width: 100%; padding: 12px; font-size: 18px; font-weight: bold; border-radius: 10px;
+      border: 3px solid #000; cursor: pointer; font-family: 'Fredoka One', sans-serif;
+      background: var(--mario-yellow); color: #5a4300;
+    }
+    .hidden { display: none !important; }
+    .lock-err { color: var(--mario-red); font-weight: 700; margin: 12px 0 0; }
     .anim-float { position: absolute; font-size: 36px; pointer-events: none; animation: floatUp 0.8s ease-out forwards; z-index: 999; }
     @keyframes floatUp { 0% { transform: translateY(0) scale(1); opacity: 1; } 100% { transform: translateY(-80px) scale(1.5); opacity: 0; } }
 
@@ -87,7 +107,17 @@
 </head>
 <body>
 
-  <div class="container">
+  <div id="lock-screen" class="lock-screen">
+    <h1>🔒 超級瑪利歐金幣</h1>
+    <p>請輸入家庭密碼。玩家密碼可以記金幣；管理員密碼也可以進入後台。</p>
+    <form onsubmit="event.preventDefault(); unlock();">
+      <input type="password" id="login-pwd" name="password" autocomplete="current-password" placeholder="密碼">
+      <button type="submit">進入</button>
+    </form>
+    <p id="lock-err" class="lock-err hidden"></p>
+  </div>
+
+  <div class="container hidden" id="game-root">
     <div class="hud">
       <div class="player-profile">
         <img id="avatar-img" src="images/mario.jpeg" alt="Player Avatar" class="avatar-img">
@@ -111,28 +141,13 @@
 
     <div class="sys-controls">
       <button class="btn-export" onclick="exportLogsToCSV()">📥 下載專屬紀錄報表 (CSV)</button>
+      <button class="btn-export" type="button" onclick="logout()">登出</button>
     </div>
   </div>
 
+  <script src="auth.js?v=20261203"></script>
   <script>
-    function resolveApiBase() {
-      // 手動覆寫（localStorage）優先
-      try {
-        const override = localStorage.getItem('api_base_override');
-        if (override && override.trim()) return override.trim().replace(/\/+$/, '');
-      } catch (_) {}
-      const host = (location && location.hostname) || '';
-      // 本機開發：打 127.0.0.1:8001
-      if (host === 'localhost' || host === '127.0.0.1') return 'http://127.0.0.1:8001/api';
-      // GitHub Pages（靜態站，無同源後端）：打 Fly 後端
-      if (host.endsWith('github.io')) return 'https://good-hobbies-api.fly.dev/api';
-      // 其餘（如 EC2 nginx 反向代理）走同源 /api
-      if (location && location.origin && location.origin !== 'null') return `${location.origin}/api`;
-      return 'https://good-hobbies-api.fly.dev/api';
-    }
-
-    const API_BASE = resolveApiBase();
-    const API_TOKEN = "qsqMoZRQnCaEZVcCpahSbE2I-S1uflOLusaexs3k1u0";
+    const API_BASE = (window.GHAuth && GHAuth.resolveApiBase()) || 'https://good-hobbies-api.fly.dev/api';
     const playerConfig = { 'kyle': { avatar: 'images/mario.jpeg' }, 'ryder': { avatar: 'images/yoshi.jpeg' } };
     let allTasksData = {}; 
     let currentPlayer = 'kyle'; 
@@ -150,15 +165,39 @@
       return await res.text();
     }
 
+    function isAuthError(e) { return !!(e && e.code === 'AUTH'); }
+
+    function showLock(message) {
+      const game = document.getElementById('game-root');
+      const lock = document.getElementById('lock-screen');
+      if (game) game.classList.add('hidden');
+      if (lock) lock.classList.remove('hidden');
+      const errEl = document.getElementById('lock-err');
+      if (!errEl) return;
+      if (message) {
+        errEl.textContent = message;
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function showGame() {
+      document.getElementById('lock-screen').classList.add('hidden');
+      document.getElementById('game-root').classList.remove('hidden');
+    }
+
     async function apiFetch(url, options = {}) {
       const method = (options.method || 'GET').toUpperCase();
-      const headers = { ...(options.headers || {}) };
-
-      // V2.2：所有 API 呼叫都需帶 Authorization Bearer token（含 GET /api/status）
-      headers['Authorization'] = `Bearer ${API_TOKEN}`;
-
-      const res = await fetch(url, { ...options, method, headers });
+      const headers = { ...(options.headers || {}), ...(window.GHAuth ? GHAuth.authHeaders() : {}) };
+      const res = await fetch(url, { ...options, method, headers, credentials: 'omit' });
       const payload = await fetchJsonOrText(res);
+      if (res.status === 401) {
+        if (window.GHAuth) GHAuth.clearSession();
+        const detail = payload && typeof payload === 'object' ? payload.detail : '';
+        showLock(typeof detail === 'string' && detail ? detail : '登入已失效，請重新輸入密碼');
+        const err = new Error('登入已失效');
+        err.code = 'AUTH';
+        throw err;
+      }
       if (!res.ok) {
         const msg =
           (payload && typeof payload === 'object' && (payload.detail || payload.message)) ||
@@ -167,6 +206,53 @@
         throw new Error(msg);
       }
       return payload;
+    }
+
+    async function unlock() {
+      const input = document.getElementById('login-pwd');
+      const errEl = document.getElementById('lock-err');
+      errEl.classList.add('hidden');
+      if (!window.GHAuth) {
+        showLock('登入模組載入失敗');
+        return;
+      }
+      try {
+        const data = await GHAuth.requestLogin(input.value);
+        GHAuth.writeSession(data);
+        input.value = '';
+        showGame();
+        await loadConfigAndInit();
+      } catch (e) {
+        errEl.textContent = e.message || '登入失敗';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    async function logout() {
+      if (window.GHAuth) await GHAuth.logout();
+      location.reload();
+    }
+
+    async function boot() {
+      if (!window.GHAuth) {
+        showLock('登入模組載入失敗');
+        return;
+      }
+      const session = GHAuth.readSession();
+      if (!session) return;
+      try {
+        const me = await apiFetch(`${API_BASE}/auth/me`);
+        if (!me || (me.role !== 'player' && me.role !== 'admin')) {
+          GHAuth.clearSession();
+          showLock('請重新登入');
+          return;
+        }
+        showGame();
+        await loadConfigAndInit();
+      } catch (e) {
+        if (isAuthError(e)) return;
+        showLock('無法連線到伺服器');
+      }
     }
 
     async function refreshStatus() {
@@ -229,6 +315,7 @@
         await refreshStatus();
         renderApp();   // 用後端真實的 completedTasks 重畫，修正切換 profile 後勾選(✅)消失的問題
       } catch (error) {
+        if (isAuthError(error)) return;
         alert(`API 連線失敗：${error.message || error}`);
         totalCoins = 0;
         behaviorLogs = [];
@@ -316,7 +403,7 @@
             alert("🎉 兌換成功！已記錄到存摺。");
             return true;
           } catch (e) {
-            alert(`兌換失敗：${e.message || e}`);
+            if (!isAuthError(e)) alert(`兌換失敗：${e.message || e}`);
             return false;
           }
         }
@@ -341,6 +428,7 @@
       try {
         await sendActionToBackend(id, name, points, type);
       } catch (e) {
+        if (isAuthError(e)) return;
         alert(`操作失敗：${e.message || e}`);
         await refreshStatus(); // 以後端為準把畫面校正回來
         renderApp();
@@ -405,7 +493,7 @@
       document.body.appendChild(link); link.click(); document.body.removeChild(link);
     }
 
-    // 頭像連點五下 → 直接進入任務管理頁（該頁有獨立密碼視窗）
+    // 頭像連點五下 → 進入任務管理頁（該頁會再向伺服器確認管理員登入）
     // 用 click（每次點擊只觸發一次，不會過敏）；手機能連點的關鍵是 CSS 的
     // touch-action:manipulation —— 擋掉雙擊縮放手勢，連點才不會被瀏覽器吃掉。
     let avatarClickCount = 0; let avatarClickTimer;
@@ -421,7 +509,7 @@
     }
     avatarEl.addEventListener('click', onAvatarTap);
 
-    loadConfigAndInit();
+    boot();
   </script>
 </body>
 </html>
