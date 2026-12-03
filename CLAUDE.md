@@ -25,24 +25,33 @@ Kyle/Ryder 興趣獎勵金幣系統：好習慣賺金幣、壞行為扣金幣，
 只推一邊 = 半殘上線。網址：前端 https://lorie0779-stack.github.io/good-hobbies/ 、
 後端 https://good-hobbies-api.fly.dev 。Fly 機器 auto-stop，首次請求要喚醒幾秒，不是當機。
 
-## 認證與寫死的值（手動同步點）
+## 認證（密鑰只在伺服器）
 
-- 後端從 env `API_TOKEN` 讀 token（`backend/main.py:49`，本機預設 `local-dev-token`）；
-  **前端三頁各自硬編正式 token**（如 `index.html:135`）。改 token = 改 Fly secret + 三個 HTML。
-- 除 `/api/health` 外所有端點都要 `Authorization: Bearer <token>`。
-- 家長密碼 `ADMIN_PWD = "2738"` 硬編在 admin-tasks.html 與 insights.html 兩處；
-  驗過後寫 `sessionStorage.gh_authed` 跨頁共享，改密碼要兩頁同改。
+- 前端三頁不得再寫密碼或 API token。登入打 `POST /api/auth/login`，token 放
+  `sessionStorage`（`gh_session`），之後用 `Authorization: Bearer`。共用邏輯在
+  `frontend/auth.js`，三頁都要引用。
+- 不使用跨站 cookie：Pages（`lorie0779-stack.github.io`）和 Fly 不同網域。
+- `ADMIN_PASSWORD` 或 `ADMIN_PASSWORD_HASH`：管理員。可改任務、還原預設、看洞察。
+- `PLAYER_PASSWORD`（選用）：只能記金幣、讀狀態／任務／帳本。沒設的話金幣頁也用管理員密碼。
+- 簽章金鑰是 `AUTH_SECRET`（至少 32 字元）。換金鑰或把 `AUTH_TOKEN_VERSION` 加 1，舊登入立刻失效。
+- 公開只有 `GET /api/health` 和 `POST /api/auth/login`。其餘要 session；`/api/admin/*` 還要 admin role。
+- 舊的靜態 Bearer 與 `sessionStorage.gh_authed` 都不再算登入。`auth.js` 會清掉那個舊旗標。
+- 改密碼只改 Fly secrets，不要改 HTML。步驟見 `DEPLOY.md`。
 
 ## 本機開發
 
 ```bash
 cd ~/Desktop/good-hobbies
-pip install -r backend/requirements.txt
-API_TOKEN=local-dev-token uvicorn backend.main:app --port 8001   # port 必須 8001
-# 瀏覽器直接開 frontend/index.html
+pip install -r backend/requirements-dev.txt
+export AUTH_SECRET="$(python -m backend.auth secret)"
+export ADMIN_PASSWORD='local-dev-password'    # 至少 8 字元；這只是本機例子
+# export PLAYER_PASSWORD='local-player-pin'   # 選用，至少 4 字元
+uvicorn backend.main:app --port 8001          # port 必須 8001
+# 瀏覽器開 http://127.0.0.1:5500/index.html（另開靜態檔伺服器），或直接開 file://
+pytest
 ```
 
-- **port 8001 是前端寫死的**：`resolveApiBase()` 在 localhost 一律打 `127.0.0.1:8001`，
+- **port 8001 是前端寫死的**：`frontend/auth.js` 的 `resolveApiBase()` 在 localhost 一律打 `127.0.0.1:8001`，
   起在別的 port 前端會靜默打不到。
 - resolveApiBase 三段式：localhost → `127.0.0.1:8001`；`*.github.io` → fly.dev；其他 → 同源 `/api`。
 

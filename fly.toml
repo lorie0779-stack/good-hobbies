@@ -22,7 +22,7 @@ primary_region = "nrt"   # 東京，貼近台灣家庭使用
   auto_start_machines = true
   min_machines_running = 0
 
-# 健康檢查：對應 main.py 的 GET /api/health（公開、不需 token）
+# 健康檢查：對應 main.py 的 GET /api/health（公開、不需登入）
 [[http_service.checks]]
   interval = "30s"
   timeout = "5s"

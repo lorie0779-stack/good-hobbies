@@ -1,5 +1,7 @@
 **/.venv
 **/__pycache__
+backend/tests
+.pytest_cache
 **/*.pyc
 backend/backups/
 backend/*.sqlite
